@@ -51,6 +51,9 @@ ALLOW_EXACT = {
     "data_inventory.md",
     # 核验问题日志（逐段核验原则）：核验时在项目里生成，非仓库内文件
     "verification_log.md",
+    # 交稿规则及生鲜例题运行后才生成的产物；不是仓库内链接。
+    "out/sanity_rules.json", "out/manifest.json", "out/holdout_predictions.csv",
+    "out/price_curve.csv", "out/sensitivity.csv", "data/synthetic_daily.csv",
 }
 ALLOW_RE = [
     re.compile(r"review_\d{4}-\d{2}-\d{2}\.md$"), re.compile(r"\bpaper/"),

@@ -121,7 +121,7 @@ Okabe-Ito 8 色（直接抄）：
 4. 风格 + 尺寸：`plot_style.apply_style()` + §3 定 `figsize`。
 5. 画 + 细节：过一遍 §5 checklist。
 6. 导出：`plot_style.save_fig(fig, 'res_q1.png')`（自动 300dpi + `bbox_inches='tight'`）。
-7. 硬检：`scripts/figcheck.py`。
+7. 硬检：运行 `scripts/figcheck.py` 并传 `--paper`；受支持的 Markdown 内联图或 LaTeX 引图必须在实际路径存在，同名备份不算。位图缺 DPI 元数据或工具时标未核验，图中数值、坐标轴含义仍手工检查。Markdown 图注可按 `reproducibility.md` 用指标键生成。
 8. 图注三件套：回 `paper-quality-gate.md` 关卡二 写「引出句→图→解读句」。
 
 ## 8. 复制即用模板（`plot_style.py` 内置，这里给骨架）

@@ -2,8 +2,8 @@
 name: shumo-problem-solving
 description: 数学建模竞赛全流程解题，默认面向国赛 CUMCM（72 小时、中文、A/B/C），兼美赛 MCM/ICM 及电工杯、华为杯、APMCM 等——读题拆解、真题定位、模型假设、模型选型、Python 求解实现、灵敏度与误差分析、论文与摘要撰写（含科研图表美化）、2026 国赛 AI 使用声明与使用详情合规生成，支持时间极紧时的紧急模式（须用户显式点名「紧急模式」触发；emergency_run 不跳步走完 7 阶段 + 一键收口），并通用适配 DeepSeek 系模型（V3/R1/V4 全系列，一次会话绑定一个型号即可）。当用户给出数模题目、要求建立模型或求解、撰写数模论文或 AI 使用报告、要求紧急全流程产出、或询问 DeepSeek 系模型适配时使用。
 whenToUse: 用户给出数模竞赛题、要求建模/求解/检验、撰写数模论文与摘要、生成 AI 使用声明/详情（2026 合规）、时间紧急且显式要求进入紧急模式走完全流程，或询问 DeepSeek 系模型适配时。
-version: 1.12.0
-updated: 2026-09-10
+version: 1.13.0
+updated: 2026-12-06
 ---
 
 # 数学建模竞赛解题（国赛 CUMCM 为主 · MCM/ICM 及其他赛种）
@@ -123,7 +123,7 @@ updated: 2026-09-10
 | **假设** | `assumptions-justification.md` |
 | **模型选型** | `model-recipes.md`；纵向/阈值题型加 `longitudinal-threshold.md`；**美赛 C 类/大数据赛/自找数据题加 `bigdata-playbook.md`（统计逆问题 + 可解释 + 业务闭环）** |
 | **求解实现** | `code-templates.md`（基础）；**高级统计/因果/优化/敏感性用 `advanced-methods-templates.md`**（DiD、Sobol、MCMC、CVaR、MILP、pvlib） |
-| **检验** | `validation-checklist.md`；数值先过 `scripts/sanity_check.py`（量纲/量级/边界/输出退化） |
+| **检验** | `validation-checklist.md`：拟合前锁定信息边界、切分、基线和通过条件；把数值检查写进 `out/sanity_rules.json`，跑 `scripts/sanity_check.py --rules`。首次演练用 `examples/produce_pricing/run.py`（合成数据，离线） |
 | **赛中预警** | `mid-contest-warning.md`（红警信号 / 纠偏决策树 / 砍复杂度）← 配合 `timeline.md` 红线 |
 | **避坑自查** | `pitfalls-cookbook.md`（20 条真实翻车实录，对照质量三支柱 / 铁律逐条自查） |
 | **评委视角** | `judge-view.md`（评阅要点 8 信号 / 四得自查 / 模型对比表+应用指南模板 / 交稿前裁判预演 30min）——**开题 2h 内先查当年评阅要点** |
@@ -148,7 +148,7 @@ updated: 2026-09-10
 | 脚本 | 作用 |
 |---|---|
 | `init_project.py` | 生成标准目录骨架 + 锁版本 requirements + `export_results.py` 模板 + **论文模板**（`--template cumcm/mcm/both`：国赛 LaTeX / 美赛 DOCX 生成脚本）+ **数据清单模板** `report/data_inventory.md`（铁律四） |
-| `check_results.py` | 扫论文数字，找出不在 `results.json` 里的"野数字" |
+| `check_results.py` | Markdown 用 `--template` 按指标键、单位和显示精度核对摘要/正文/表格/图注，`--render` 只更新成稿；无模板仍可做兼容筛查，但不能确认指标语义 |
 | `verify_refs.py` | 解析参考文献表，输出待核验清单 + 孤儿条目检测 |
 | `ref_search.py` | **文献真实检索与核验**（需联网，OpenAlex API）：按关键词搜真实文献直出 GB/T 7714 草稿；`--verify DOI` 确认存在性——铁律一「先验证后引用」的自动化 |
 | `pdf_extract.py` | **PDF 全文提取**（供 AI 读题，防遗漏）：逐页全文 + 页标记 + 元数据 + 完整性报告（空页/扫描件检测）；多后端降级（PyMuPDF→pypdf→pdftotext），`pdf_extract.py 题目.pdf --out 题目.txt` |
@@ -157,7 +157,7 @@ updated: 2026-09-10
 | `abstract_check.py` | **摘要国一化检查**：数字密度（≥6 数字/每句 1 个）/ 四要素覆盖 / 灵敏度结论 / 套娃空话词 / 数字对账（`--results out/results.json`，铁律二）；`abstract_check.py 论文.md --section 摘要 --results out/results.json` |
 | `img_tools.py` | **图片查看与提取**（配合视觉模态读题/看细节）：`info` 基本信息 / `zoom` 放大看小字 / `crop` 裁剪局部 / `from-pdf` 提取 PDF 内图 / `page` 扫描件整页渲染 / `batch` 批量 |
 | `chart_read.py` | **图表识别**（读题/读数据把图吃透）：`from-pdf` 整页渲染+内嵌图原分辨率抽取 / `page` 单页高清渲染（矢量图放大）/ `manifest` 生成「图表识别清单」（markdown+json，每图一张识别卡：类型/标题/坐标轴+单位/图例/趋势/关键数值/论文转写句）/ `read` 打印单图识别卡；识读交由带视觉的模型逐项填写，结果落 `report/figure_reading.md`，论文图解读句直接引用（支柱三「引出句→图表→解读句」三件套） |
-| `figcheck.py` | 图表 DPI / 命名 / 引用 / 标题单位检查 |
+| `figcheck.py` | 位图 DPI / 命名 / 按论文所在目录核对真实图文件；图表单位、图注与曲线含义仍须人工核验 |
 | `xlsx_deliverable.py` | **Excel 交付物「行列位」体检**（题目给 `resultN.xlsx` 模板时的必跑项）：`probe 附件/resultN.xlsx` 先看模板契约（表头行/标签列/数据行列区间/填值约定，空模板也能推断）；`check out/resultN.xlsx --sheet 位置 --auto` 体检"表头被覆盖 / 标签被数值覆盖 / 数据区错位 / 末行末列空 / 空洞 / 溢出"。**数值全对但行列位错，自检常因复用同一套错误约定而漏检**（需 openpyxl） |
 | `plot_style.py` | 科研绘图一键美化：rcParams + 配色 + 中文字体探测 + 300dpi 统一导出（需 matplotlib） |
 | `sanity_check.py` | 量纲 / 量级 / 边界 / 输出退化自动校验（数值须在合理范围、权重和=1、概率∈[0,1]、`--distinct` 抓"预测全为同一类/解全部相同"的模型空转；可库用或对 `results.json` 批量） |
@@ -167,7 +167,7 @@ updated: 2026-09-10
 | `time_budget.py` | **赛程时间预算看板**：`--contest cumcm/mcm --start <开赛时间> --watch` 显示当前阶段/剩余时间/硬截止红线，超时 ANSI 红色 + 响铃报警，护住 72h 节奏 |
 | `check_env.py` | **赛前环境体检**：开赛前 10 分钟跑一遍——Python 版本 / 关键科学库+版本 / matplotlib 中文字体 / PIL / 磁盘空间 / 目录可写 / seed 可复现，把环境翻车风险清零（`check_env.py --strict`） |
 | `crosscheck.py` | **跨文件数字一致性**：摘要/正文/结论/图注里同一个数字各写各的（19.43 vs 19.5）→ 一次找出；含摘要孤立数字、近似矛盾取值、摘要四要素检测 |
-| `prize_gate.py` | **国一冲刺计分板**：交稿前一条命令聚合全部校验（环境/对账/量纲/文献/图表/降重/一致性），输出 PASS/FAIL 表，`prize_gate.py <项目目录> --source 题干.txt` |
+| `prize_gate.py` | 聚合现有检查；默认发现 `out/sanity_rules.json` 和同名源模板（如 `report/main.template.md`），也可显式给 `--rules` / `--evidence-template`；缺规则不判通过 |
 | `decision_log.py` | **决策日志**：每次拍板留痕（环节/决策/理由/取舍/风险/AI参与），可导出论文「设计意图」素材与 AI 使用详情素材；紧急模式与 AI 报告的共同数据源 |
 | `gen_ai_report.py` | **2026 国赛 AI 使用报告**：按官方规定生成参考文献前的「AI工具使用声明」+ 支撑材料「AI工具使用详情」（四要素+匿名，自动汇总决策日志；有 pandoc 可转 PDF） |
 | `emergency_run.py` | **紧急全流程编排器**：7 阶段 checkpoint 不跳步 + 红警（时间vs进度自动给"砍什么保什么"）+ finish 一键收口（prize_gate+AI报告+提交清单） |
@@ -183,12 +183,12 @@ updated: 2026-09-10
 > **执行节奏**：严格按题面小问顺序**逐问推进**——第 N 问完整闭环（方法卡→求解→检验卡→结论确认）后才进第 N+1 问，**不提前抛后面小问的决策**。开题第 1 步做一次全局拆问与真题定位，之后每问从第 1 步重新针对该问拆解；每问先给 3–4 个候选方法（决策卡），确认明白再求解（详见 `references/decision-cards.md`）。
 
 1. **读题与问题重述**：逐问拆解，区分已知 / 待求 / 约束，明确每问要交付什么（数值？方案？评价？）。拿到 PDF 题面先跑 `scripts/pdf_extract.py` 全文提取，逐页读完再拆问；**拿到数据附件先建数据清单**（`data_profiler.py --inventory` → `report/data_inventory.md`，铁律四：不读完不算懂）。
-2. **问题分析与真题定位**：判断每问类型（预测 / 优化 / 评价 / 机理 / 统计 / 图论…），对照 `cumcm-years.md` 锁定相似题。**同时确定本问的创新亮点落点**（支柱二）。
+2. **问题分析与真题定位**：判断本问类型（预测 / 优化 / 评价 / 机理 / 统计 / 图论…），对照 `cumcm-years.md` 找相似题。把「基线 / 数据可用时间 / 检验口径 / 失败条件」写入本问决策卡，与创新点一同确认（`validation-checklist.md`）。
 3. **模型假设**：逐条列出，写全「理由 / 后果 / 验证」三件套，并确认与后续模型双向自洽（支柱一）。
 4. **符号约定**：统一所有符号，建立符号表（论文里也要有）。
 5. **建模与求解**：每问给出模型表达式 + 求解算法 + 代码 + 结果数值。
-6. **模型检验**：先 sanity check，再按模型类型必做检验 + 灵敏度 + 逻辑链自查（支柱一）。
-7. **论文与摘要**：按国赛或美赛规范成文，摘要覆盖四要素 + 数字密度过 `abstract_check.py`（`abstract-crafting.md`），过 `paper-quality-gate.md`（支柱三）。
+6. **模型检验**：按事先约定的样本、评价口径和基线检查；运行项目数值规则，再做按题型验证、灵敏度与逻辑链自查（支柱一）。未赢过基线或覆盖不足时如实缩小结论，不反复用测试集调参。
+7. **论文与摘要**：按规则成文。Markdown 结果陈述、表格、图注从 `out/results.json` 的指定键渲染，并核对图路径；其余格式逐项对账。摘要覆盖四要素，过 `abstract_check.py` 和 `paper-quality-gate.md`（支柱三）。
 
 赛程节奏（详见 `references/timeline.md`）：国赛 3 天、美赛 4 天。**第 2 天晚还没跑通全部模型 = 红警，立即砍复杂度保可交付**。**开赛前 10 分钟先跑 `check_env.py` 体检环境（在真正建模用的那个 Python 环境里），缺库/过旧立刻修，别等赛中才发现。**
 

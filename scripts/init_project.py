@@ -33,19 +33,20 @@ EXPORT_TEMPLATE = '''#!/usr/bin/env python3
 原则: 论文/摘要/图注里的每个数字都必须能在这个文件里找到出处。
 """
 import json
-import os
+from pathlib import Path
 
-# 把所有要写进论文的数字放进这个字典（含单位/置信，不要手抄，用代码算出来填）
+# 从模型输出导入实际计算值，不要手填数字。可保留普通数值键，或采用带单位结构。
 RESULTS = {
-    # "q1_optimal_value": 123.45,
-    # "q1_error_pct": 2.3,
+    # "q1": {"mae": {"value": 实际计算值, "unit": "kg/日"}},
 }
 
 
-def dump(path="out/results.json"):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(RESULTS, f, ensure_ascii=False, indent=2)
+def dump(path=None):
+    path = Path(path) if path is not None else Path(__file__).resolve().parents[1] / "out" / "results.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(RESULTS, ensure_ascii=False, indent=2, allow_nan=False)
+    with path.open("w", encoding="utf-8", newline="\\n") as f:
+        f.write(payload + "\\n")
     print(f"[export_results] 已写出 {len(RESULTS)} 个关键数字 -> {path}")
 
 
@@ -63,6 +64,11 @@ README_TEMPLATE = """# {name}
 - `src/` 每个子问题的求解脚本 `q1.py q2.py ...`，统一由 `export_results.py` 导出数字
 - `out/` 结果表格、图（png/svg，>=300dpi）、`results.json`
 - `report/` 论文 `main.tex`/`main.docx`、图表 `figures/`、数据清单 `data_inventory.md`
+
+## 验模与对账
+- 建模前锁定样本、时间切分、基线和失败条件；实际检验记录放 `report/validation.md`。
+- 按本题条件写非空的 `out/sanity_rules.json`，在 Skill 仓库运行 `sanity_check.py --rules`；`prize_gate.py` 会自动发现此规则。
+- Markdown 成稿可用 `report/main.template.md` 按结果键生成正文、表格、图注；格式见 Skill 的 `references/reproducibility.md`。模板和验模规则不是通用占位产物，须按题配置。
 
 ## 铁律
 1. 论文每个数字必须来自 `out/results.json`（数值单一来源）。
@@ -228,7 +234,7 @@ $y$ & 目标变量 & -- \\
 
 \section{模型检验与灵敏度分析}
 \subsection{量纲/量级/边界校验}
-已通过 \texttt{sanity\_check.py} 自动校验。
+<在实际运行后填写规则、检查结果与未通过项；未运行不得写通过。>
 
 \subsection{灵敏度分析}
 对关键参数进行 $\pm 10\%$ / $\pm 20\%$ 摄动，观察结果变化。
@@ -240,7 +246,7 @@ $y$ & 目标变量 & -- \\
 \toprule
 参数 & 摄动幅度 & 结果变化率 & 结论 \\
 \midrule
-权重 $w$ & $\pm 10\%$ & $<2\%$ & 稳健 \\
+<参数> & <实际扰动范围> & <计算结果> & <是否改变结论> \\
 \bottomrule
 \end{tabular}
 \end{table}

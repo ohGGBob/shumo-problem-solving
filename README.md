@@ -2,11 +2,30 @@
 
 把一个数模赛题从「读不懂」推进到「可提交的论文」的 **Agent Skill**（供 DeepSeek Harness / 各类 agent preset 使用）。覆盖国赛 **CUMCM**、美赛 **MCM/ICM**，以及电工杯、华为杯、MathorCup、APMCM 等赛种。
 
-> 与 `SKILL.md` 同步至 **v1.12.0**（2026-09-10）。以 `SKILL.md` 为准，本文件是给人看的导览。
+> 本地二次开发版 **v1.13.0**（2026-12-06），基于上游 `8ad5373`。保留原 Skill 的决策门禁、题型路由与紧急模式。
+
+## 先跑一个完整例题
+
+从仓库根目录执行。只需 Python 3.8+，无第三方依赖；目标必须是新目录或空目录：
+
+```powershell
+python -X utf8 examples/produce_pricing/run.py --out ./demo-pricing
+```
+
+打开 `demo-pricing/report/main.md`，可看到模型和朴素基线在同一批测试日的 MAE、误差带实际覆盖率、成本压力情景及价格–贡献曲线。它使用合成数据，**不是竞赛标准答案**；数据、结果、报告和 SHA-256 清单由同一次运行生成。详情见 [生鲜定价复现实例](references/worked-example-2023c.md)。
+
+应用到自己的项目时，先在决策卡锁定验证口径，再配置[数值验模规则](references/validation-checklist.md)。Markdown 论文可用[结果键模板](references/reproducibility.md)生成正文、表格与图注；交稿计分板会自动寻找项目规则和成稿对应的源模板（例如 `report/main.template.md`）。没配规则不算通过，成稿中未绑定的内容仍要人工核验。
+
+回归命令：
+
+```powershell
+python -X utf8 -m unittest discover -s tests -v
+python -X utf8 tools/skill_audit.py
+```
 
 ## 一句话介绍
 
-读题拆解 → 真题定位 → 模型假设 → 模型选型 → Python 求解 → 灵敏度/误差分析 → 论文与摘要，全程按「多方案先行、用户拍板」的教练式门禁推进，并用**三条铁律 + 质量三支柱**把论文从「能交」提到「国一」。
+读题拆解 → 真题定位 → 模型假设 → 模型选型 → Python 求解 → 灵敏度/误差分析 → 论文与摘要。全程按「多方案先行、用户拍板」推进；目标是输出可核验的模型、结果与论文，而不是承诺获奖。
 
 ## 目录结构
 
@@ -23,7 +42,7 @@ shumo-problem-solving/
 - **强制确认门禁 · 决策卡片制**：数据处理 / 模型选型 / 论文，都走**一次一张决策卡片**（候选 3–4 个、各自讲清优劣、我的建议），禁止一键生成全部成果；**按小问推进、边做边教**——第 N 问闭环确认后才进第 N+1 问，绝不提前抛后面小问的决策；到达门禁按「状态/动作/文件影响/备选/风险」五要素汇报，不许只问「是否继续」。详见 `references/decision-cards.md`。
   - **「全自动」/「直接完成」只解锁连续执行，不解锁自主决策**——三类决策仍须给多方案。
   - 只有**显式点名「紧急模式」**（客观时间极紧）才切换为"自主决策 + 决策留痕"，详见 `references/emergency-mode.md`。
-- **三条铁律**：参考文献严禁编造、先验证后引用 · 数值单一来源、可复现 · 赛种规则先核当年官方。
+- **四条铁律**：参考文献先验证后引用 · 计算结果有单一可复现来源 · 赛种规则先核当年官方 · 附件完整登记与核验。
 - **质量三支柱**：① 逻辑严密性（假设—模型双向自洽）② 解题创新性（有用 + 可检验 + 有贡献）③ 论文撰写质量（BAO 对标 + 逐节技法 + 改前改后对照）。每问初稿过 mini-gate、交稿过 full gate。
 - **BAO 论文撰写对标**：从真实 O 奖/国奖范文（Baseline→Advanced→Outstanding）反推逐节写作动作与句式，含美赛 A/B/C 题型写法差异。
 - **国赛 A/B/C 三题型端到端范本**：`worked-example-2023c.md`（数据）、`worked-example-2018a.md`（机理/热传导）、`worked-example-2020b.md`（优化/DP）。
@@ -94,12 +113,12 @@ C:\Users\<你>\.dsh\.agent-presets\<preset>\skills\shumo-problem-solving\
 |---|---|
 | `init_project.py` | 生成目录骨架 + 锁版本 `requirements.txt` + `export_results.py` + **论文模板**（`--template cumcm/mcm/both`）+ **数据清单模板**（铁律四） |
 | `check_env.py` | **赛前环境体检**：Python/库版本/中文字体/磁盘/可写/seed 可复现（`--strict` 警告也计失败） |
-| `check_results.py` | 论文数字 vs `results.json` 对账（抓"野数字"） |
+| `check_results.py` | 默认筛查未匹配数字；Markdown 用 `--template` 精确核对指标键、单位和精度，可加 `--render` 生成成稿 |
 | `crosscheck.py` | **跨文件数字一致性**：摘要/正文/图注同一数字各写各的（19.43 vs 19.5）一次找出 |
-| `sanity_check.py` | 量纲 / 量级 / 边界 / 输出退化自动校验（权重和=1、概率∈[0,1]、`--distinct` 抓"预测全同值"的模型空转） |
+| `sanity_check.py` | 用 `--rules` 读取按题配置的边界、有限值、数组加和与输出多样性规则，兼容原 CLI 规则 |
 | `verify_refs.py` | 参考文献核验清单 + 孤儿/悬空引用检测 |
 | `ref_search.py` | **文献真实检索与核验**（需联网，OpenAlex API）：搜真实文献直出 GB/T 7714 草稿，`--verify DOI` 确认存在性 |
-| `figcheck.py` | 图表 DPI / 命名 / 引用 / 标题单位 |
+| `figcheck.py` | 位图 DPI、命名和成稿中的本地图片路径；标题、单位、图中数据仍需人工核对 |
 | `xlsx_deliverable.py` | **Excel 交付物「行列位」体检**（题目给 `resultN.xlsx` 模板时必跑）：`probe` 先看模板契约（表头行/标签列/数据行列区间，空模板也能推断）、`check` 体检"表头被覆盖 / 标签被数值覆盖 / 错位 / 末行末列空 / 空洞 / 溢出" |
 | `plot_style.py` | 科研绘图一键美化（配色 / 字号 / 中文字体 / 300dpi 导出，需 matplotlib） |
 | `dedup_scan.py` | 降 AI 味 + 降重自查 v2（中英分层词库 + 密度 + 题干 n-gram 比对 + `--dup-span` 查重式连续字符重复自检） |

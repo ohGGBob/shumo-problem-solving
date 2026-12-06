@@ -1,38 +1,27 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""量纲 / 量级 / 边界 自动校验（sanity check，服务逻辑严谨性支柱）。
+"""数值范围、边界、加和及退化检查。不代替人工判断单位或模型口径。
 
-两种用法：
-1) 库用法（推荐，在 qN.py 里 import）：
-       from sanity_check import check_number, check_bounds, summary
-       check_number("time_to_empty_h", sol.t_events[0][0]/3600, low=0, high=24,
-                    expect="续航应在 0–24h 量级")
-       check_bounds("weight", w, low=0, high=1, close_sum=1.0)   # 权重非负且和为1
-       check_bounds("prob", p, low=0, high=1)                    # 概率在[0,1]
-       check_distinct("y_pred", y_pred, 2)                       # 预测至少有2种取值（防退化）
-       summary()          # 结束时打印是否全部通过
-2) CLI 用法（对 results.json 批量校验）：
-       python sanity_check.py results.json \
-           --rule "q1_optimal=0,1000" \
-           --rule "q1_error_pct=0,20" \
-           --nonneg q1_optimal \
-           --bounds "weight_*:0,1,sum=1" \
-           --distinct "y_pred_*:2"
-   --rule  key=min,max     ：数值须在 [min,max]
-   --nonneg key            ：须非负
-   --bounds  glob:min,max[,sum=S] ：匹配 key 须在[low,high]，可选校验加和≈S
-   --distinct glob:min     ：匹配 key 的数组取值多样性≥min（专抓"输出退化/集中"：
-                             所有预测同一类、所有解相同 = 模型空转信号，对标社区
-                             risk-probe 的 output degeneracy / concentration 检查）
-   key 支持 * 通配（如 weight_*）。
+库用法（qN.py 中）：
+    from sanity_check import check_number, check_bounds, check_distinct, summary
+    check_number("time_h", hours, low=0, high=24, expect="续航须在 0–24 h")
+    check_bounds("weight", weights, low=0, high=1, close_sum=1.0)
+    check_distinct("y_pred", predictions, 2)
+    summary()
 
-原则：本脚本只报"明显不合理"，不代替人工判断；所有命中项都是"该解释/该修"的信号。
+命令行（键可带 * 通配，支持嵌套的点分键名）：
+    python sanity_check.py out/results.json --rule "q1_optimal=0,1000" --nonneg q1_error
+    python sanity_check.py out/results.json --bounds "weight_*:0,1,sum=1" --distinct "y_pred_*:2"
+    python sanity_check.py out/results.json --rules out/sanity_rules.json
+    规则文件格式见 references/validation-checklist.md，可和原 CLI 规则一起使用。
 """
 import argparse
 import json
-import os
+import math
 import re
 import sys
+from numbers import Real
+from pathlib import Path
 
 _F = []  # 累积失败项
 _P = []  # 累积通过项
@@ -47,161 +36,197 @@ def check(name, ok, msg, expect=""):
     return False
 
 
+def _finite(value):
+    """布尔值不算数值；拒绝 NaN、无穷和超出浮点表示范围的整数。"""
+    try:
+        return isinstance(value, Real) and not isinstance(value, bool) and math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _in_range(value, low, high, eps):
+    return (low is None or value >= low - eps) and (high is None or value <= high + eps)
+
+
 def check_number(name, value, low=None, high=None, expect="", eps=1e-9):
-    """数值须在 [low, high]（可省略任一界），并解释预期。"""
-    if value is None or (isinstance(value, float) and value != value):  # NaN
-        return check(name, False, f"值为 NaN/None", expect)
-    if low is not None and value < low - eps:
-        return check(name, False, f"{value} < 下界 {low}", expect)
-    if high is not None and value > high + eps:
-        return check(name, False, f"{value} > 上界 {high}", expect)
-    return check(name, True, f"{value} 在预期范围", expect)
+    """有限数值须在 [low, high]（可省略任一界）。"""
+    if not _finite(value):
+        return check(name, False, f"不是有限数值: {value!r}", expect)
+    return check(name, _in_range(value, low, high, eps),
+                 f"{value} 不在预期范围 [{low}, {high}]", expect)
 
 
 def check_bounds(name, values, low=0, high=1, close_sum=None, eps=1e-3, expect=""):
-    """批量数值须在 [low,high]，可选校验加和≈close_sum。"""
+    """批量数值须在 [low, high]；配置加和时，两项均通过才返回 True。"""
     arr = list(values)
     if not arr:
         return check(name, False, "空数组", expect)
-    bad = [v for v in arr if not (low - eps <= v <= high + eps)]
-    ok = not bad
-    msg = f"越界值={bad[:5]}" if bad else f"全部在[{low},{high}]"
-    check(name, ok, msg, expect)
+    bad = [v for v in arr if not _finite(v)]
+    if bad:
+        return check(name, False, f"包含非有限数值: {bad[:5]}", expect)
+    bad = [v for v in arr if not _in_range(v, low, high, eps)]
+    ok = check(name, not bad, f"越界值={bad[:5]}", expect)
     if close_sum is not None:
-        s = sum(arr)
-        check(f"{name}.sum", abs(s - close_sum) < eps, f"加和={s} 应≈{close_sum}",
-              f"{name} 各分量应和为 {close_sum}")
+        total = sum(arr)
+        sum_ok = check(f"{name}.sum", abs(total - close_sum) <= eps,
+                       f"加和={total} 应≈{close_sum}", f"{name} 各分量应和为 {close_sum}")
+        return ok and sum_ok
     return ok
 
 
 def check_distinct(name, values, min_unique, expect=""):
-    """数组取值多样性须≥min_unique（防输出退化：全同值=模型空转/塌缩信号）。"""
+    """数组须有足够多取值；允许有限数、字符串和布尔标签。"""
     arr = list(values)
     if not arr:
         return check(name, False, "空数组", expect)
+    if any(not (isinstance(v, (str, bool)) or _finite(v)) for v in arr):
+        return check(name, False, "出现非有限值或非标量标签", expect)
     uniq = len(set(arr))
-    return check(name, uniq >= min_unique,
-                 f"唯一值数={uniq}（要求≥{min_unique}）" if uniq < min_unique
-                 else f"唯一值数={uniq}，多样性正常",
-                 expect or "输出不应全部相同（退化/集中 = 模型未起作用，须解释或修模型）")
+    return check(name, uniq >= min_unique, f"唯一值数={uniq}（要求≥{min_unique}）",
+                 expect or "若输出退化，须解释恒定解或排查模型")
 
 
 def _match_rule(key, pattern):
-    """key 与 'weight_*' 这类带 * 的模式匹配。"""
-    if pattern == key:
-        return True
-    if "*" in pattern:
-        rx = re.escape(pattern).replace(r"\*", ".*")
-        return re.fullmatch(rx, key) is not None
-    return False
+    if "*" not in pattern:
+        return pattern == key
+    return re.fullmatch(re.escape(pattern).replace(r"\*", ".*"), key) is not None
 
 
 def _flatten(data, prefix=""):
-    """展平嵌套字典为 [(扁平键, 值)]，供各类规则共用。"""
-    items = []
     for k, v in data.items():
         name = f"{prefix}.{k}" if prefix else k
         if isinstance(v, dict):
-            items.extend(_flatten(v, name))
+            yield from _flatten(v, name)
         else:
-            items.append((name, v))
-    return items
+            yield name, v
 
 
 def validate_results(data, rules):
-    """对 results.json 字典批量应用规则。rules: [(key, low, high, sum)] 其中 sum 可 None。"""
-    walk = _flatten  # 兼容旧命名
+    """对 results.json 字典批量应用规则 (key, low, high, sum)。"""
+    fields = list(_flatten(data))
     for key, low, high, close_sum in rules:
-        matched = [(n, v) for n, v in walk(data) if _match_rule(n, key)]
+        matched = [(n, v) for n, v in fields if _match_rule(n, key)]
         if not matched:
             check(key, False, "无匹配键", "检查键名/通配符")
-            continue
         for n, v in matched:
-            if isinstance(v, (int, float)):
-                check_number(n, v, low, high, expect=f"规则 {key}: [{low},{high}]")
-            elif isinstance(v, list):
+            if isinstance(v, list):
                 check_bounds(n, v, low, high, close_sum, expect=f"规则 {key}")
+            elif close_sum is not None:
+                check(n, False, "加和规则只适用于数值数组", f"规则 {key}")
             else:
-                check(n, False, f"类型 {type(v).__name__} 非数值", "只校验数值/数值数组")
+                check_number(n, v, low, high, expect=f"规则 {key}")
 
 
 def validate_distinct(data, rules):
-    """对 results.json 应用多样性规则。rules: [(glob_key, min_unique)]。"""
+    """对 results.json 应用多样性规则 (key, min_unique)。"""
+    fields = list(_flatten(data))
     for key, min_unique in rules:
-        matched = [(n, v) for n, v in _flatten(data) if _match_rule(n, key)]
+        matched = [(n, v) for n, v in fields if _match_rule(n, key)]
         if not matched:
             check(f"distinct:{key}", False, "无匹配键", "检查键名/通配符")
-            continue
         for n, v in matched:
             if isinstance(v, list):
-                check_distinct(n, v, min_unique, expect=f"规则 distinct {key}: ≥{min_unique} 种取值")
+                check_distinct(n, v, min_unique)
             else:
-                check(f"distinct:{n}", False, f"类型 {type(v).__name__} 非数组",
-                      "--distinct 只校验数组（单值请用 --rule）")
+                check(f"distinct:{n}", False, "多样性规则只适用于数组")
+
+
+def _load_object(path):
+    data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} 顶层必须是 JSON 对象")
+    return data
+
+
+def _rules_from_file(path):
+    data = _load_object(path)
+    if set(data) - {"ranges", "distinct"}:
+        raise ValueError("规则文件顶层仅允许 ranges / distinct")
+    ranges, distinct = data.get("ranges", []), data.get("distinct", [])
+    if not isinstance(ranges, list) or not isinstance(distinct, list):
+        raise ValueError("ranges / distinct 必须是数组")
+    for item in ranges:
+        if not isinstance(item, dict) or set(item) - {"key", "min", "max", "sum"} or "key" not in item:
+            raise ValueError("ranges 每项须含 key，且只允许 min / max / sum")
+    for item in distinct:
+        if not isinstance(item, dict) or set(item) != {"key", "min_unique"}:
+            raise ValueError("distinct 每项须含 key 和 min_unique")
+    return ([(i["key"], i.get("min"), i.get("max"), i.get("sum")) for i in ranges],
+            [(i["key"], i["min_unique"]) for i in distinct])
+
+
+def _parse_rules(args):
+    rules, distinct = _rules_from_file(args.rules) if args.rules else ([], [])
+    for spec in args.rule:
+        key, low_high = spec.split("=", 1)
+        low, high = low_high.split(",")
+        rules.append((key.strip(), float(low), float(high), None))
+    rules.extend((key.strip(), 0, None, None) for key in args.nonneg)
+    for spec in args.bounds:
+        key, remainder = spec.split(":", 1)
+        low, high, *extra = remainder.split(",")
+        if len(extra) > 1 or (extra and not extra[0].startswith("sum=")):
+            raise ValueError(f"{spec!r} 格式须为 key:min,max[,sum=S]")
+        rules.append((key.strip(), float(low), float(high), float(extra[0][4:]) if extra else None))
+    for spec in args.distinct:
+        key, minimum = spec.split(":", 1)
+        distinct.append((key.strip(), int(minimum)))
+    if not rules and not distinct:
+        raise ValueError("未执行任何检查：请提供非空 --rules 文件或 CLI 规则")
+    for key, *_ in rules + distinct:
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError("规则 key 须为非空字符串")
+    for key, low, high, total in rules:
+        limits = [value for value in (low, high, total) if value is not None]
+        if not limits or not all(_finite(value) for value in limits):
+            raise ValueError(f"{key}: 须指定至少一个有限的 min / max / sum")
+        if low is not None and high is not None and low > high:
+            raise ValueError(f"{key}: min 不能大于 max")
+    for key, minimum in distinct:
+        if type(minimum) is not int or minimum < 1:
+            raise ValueError(f"{key}: min_unique 须为正整数")
+    return rules, distinct
 
 
 def main():
-    for _s in (sys.stdout, sys.stderr):
+    for s in (sys.stdout, sys.stderr):
         try:
-            _s.reconfigure(errors="replace")
-        except Exception:
+            s.reconfigure(errors="replace")
+        except AttributeError:
             pass
-    ap = argparse.ArgumentParser(description="量纲/量级/边界 sanity check")
-    ap.add_argument("results_json", nargs="?", help="results.json（可选；省略则仅库用法）")
+    ap = argparse.ArgumentParser(description="量级、边界与输出退化 sanity check")
+    ap.add_argument("results_json", help="results.json 路径")
+    ap.add_argument("--rules", help="项目规则 JSON（ranges / distinct）")
     ap.add_argument("--rule", action="append", default=[], help="key=min,max")
     ap.add_argument("--nonneg", action="append", default=[], help="须非负的 key")
     ap.add_argument("--bounds", action="append", default=[], help="glob:min,max[,sum=S]")
-    ap.add_argument("--distinct", action="append", default=[],
-                    help="glob:min（匹配 key 的数组取值多样性≥min，防输出退化）")
+    ap.add_argument("--distinct", action="append", default=[], help="glob:min_unique")
     args = ap.parse_args()
-
-    rules = []
-    for r in args.rule:
-        key, _, rng = r.partition("=")
-        lo, _, hi = rng.partition(",")          # "0,100" -> lo=0, hi=100
-        rules.append((key.strip(), float(lo), float(hi), None))
-    for k in args.nonneg:
-        rules.append((k.strip(), 0, None, None))
-    for b in args.bounds:
-        key, _, rest = b.partition(":")
-        parts = rest.split(",")
-        lo, hi = float(parts[0]), float(parts[1])
-        close_sum = float(parts[2].split("=")[1]) if len(parts) > 2 else None
-        rules.append((key.strip(), lo, hi, close_sum))
-
-    distinct_rules = []
-    for d in args.distinct:
-        key, _, rest = d.partition(":")
-        distinct_rules.append((key.strip(), int(rest)))
-
-    if args.results_json and os.path.exists(args.results_json):
-        with open(args.results_json, encoding="utf-8-sig") as f:
-            data = json.load(f)
-        validate_results(data, rules)
-        validate_distinct(data, distinct_rules)
-    elif args.results_json:
-        print(f"[err] 找不到 results.json: {args.results_json}", file=sys.stderr)
+    _F.clear()
+    _P.clear()
+    try:
+        rules, distinct = _parse_rules(args)
+        data = _load_object(args.results_json)
+    except (ValueError, OSError) as e:
+        print(f"[sanity] 无法执行: {e}", file=sys.stderr)
         return 1
-
-    return _report()
-
-
-def _report():
-    print(f"\n[sanity] 通过 {len(_P)} 项，失败 {len(_F)} 项。")
-    for name, msg, exp in _F:
-        print(f"  ✗ {name}: {msg}" + (f"  (预期: {exp})" if exp else ""))
-    for n in _P:
-        print(f"  ✓ {n}")
-    if _F:
-        print("[sanity] 存在未通过项——请修复或显式解释后加入白名单。")
-        return 1
-    print("[sanity] ✓ 全部通过。")
-    return 0
+    validate_results(data, rules)
+    validate_distinct(data, distinct)
+    return summary()
 
 
 def summary():
     """库用法：在脚本结尾调用，打印校验结果。"""
-    return _report()
+    print(f"\n[sanity] 通过 {len(_P)} 项，失败 {len(_F)} 项。")
+    for name, msg, exp in _F:
+        print(f"  ✗ {name}: {msg}" + (f"  (预期: {exp})" if exp else ""))
+    for name in _P:
+        print(f"  ✓ {name}")
+    if _F or not _P:
+        print("[sanity] 存在未通过项。" if _F else "[sanity] 没有执行检查。")
+        return 1
+    print("[sanity] ✓ 已配置检查全部通过。")
+    return 0
 
 
 if __name__ == "__main__":

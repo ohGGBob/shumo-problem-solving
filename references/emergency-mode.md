@@ -18,7 +18,7 @@
 | 2 | 选型定位 | `log/decisions.md`（选型决策+理由） | model-recipes / innovation-playbook |
 | 3 | 模型假设 | `report/assumptions.md` | assumptions-justification / logic-rigor |
 | 4 | 建模求解 | `out/results.json`（关键结果落盘） | code-templates |
-| 5 | 模型检验 | `report/validation.md`（过 sanity_check） | validation-checklist |
+| 5 | 模型检验 | `report/validation.md`；按题填 `out/sanity_rules.json` 并通过 sanity_check（供 finish 自动读取） | validation-checklist |
 | 6 | 论文成文 | `report/main.md`（摘要四要素+三件套） | paper-skeleton / bao-paper-writing |
 | 7 | 交稿收口 | `report/ai_declaration.txt` + 支撑材料清单 | prize_gate / gen_ai_report |
 

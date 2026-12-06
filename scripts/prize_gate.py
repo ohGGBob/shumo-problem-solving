@@ -5,15 +5,16 @@
 "这稿能不能冲国一"的客观状态，避免手忙脚乱漏项。
 
 用法:
-    python prize_gate.py <项目目录> [--paper report/main.md] [--json out/results.json] [--source 题干.txt] [--strict]
+    python prize_gate.py <项目目录> [--paper report/main.md] [--json out/results.json]
+        [--rules 验模规则.json] [--evidence-template 论文模板.md] [--source 题干.txt] [--strict]
 
     <项目目录> 需是 init_project.py 生成的标准骨架：
         <项目>/report/main.md   <项目>/out/results.json   <项目>/data src out report
 
 检查项（每项 = 一个 PASS/FAIL 行）:
     1. 环境体检（check_env.py）
-    2. 数值对账（check_results.py）：论文数字 vs results.json
-    3. 量纲/量级（sanity_check.py）：需 --json 提供规则（未给规则则只报"未配规则"）
+    2. 数值对账（check_results.py）：有源模板按键核对，否则兼容筛查
+    3. 数值规则（sanity_check.py）：读取 --rules 或 out/sanity_rules.json；缺规则不算通过
     4. 文献核验（verify_refs.py）：孤儿/悬空 + 字段完整性
     5. 图表规范（figcheck.py）：DPI/命名/引用
     6. 降AI味/降重（dedup_scan.py）：词库密度 + 结构 + 题干比对
@@ -78,7 +79,9 @@ def main():
     ap.add_argument("--paper", default=None, help="论文相对/绝对路径；默认 report/main.md")
     ap.add_argument("--json", default=None, help="results.json；默认 out/results.json")
     ap.add_argument("--source", default=None, help="题干文本（降重/抄题比对）")
-    ap.add_argument("--strict", action="store_true", help="sanity_check 未配规则时计为红项")
+    ap.add_argument("--rules", help="验模规则 JSON，默认尝试项目 out/sanity_rules.json")
+    ap.add_argument("--evidence-template", help="Markdown 源模板，默认尝试成稿同目录的 <同名>.template.md")
+    ap.add_argument("--strict", action="store_true", help="环境警告、缺少验模规则也标红")
     args = ap.parse_args()
 
     root = os.path.abspath(args.project)
@@ -105,25 +108,33 @@ def main():
         env_args.append("--strict")
     rows.append(_run("环境体检 check_env", env_args, warn_ok=not args.strict))
 
-    # 2. 数值对账
-    if os.path.exists(paper) and os.path.exists(jpath):
-        rows.append(_run("数值对账 check_results", [sys.executable, os.path.join(sd, "check_results.py"), paper, "--json", jpath]))
+    # 2. 数值对账：有源模板则按结果键核对，不自动退回弱检查。
+    if os.path.isfile(paper) and os.path.isfile(jpath):
+        command = [sys.executable, os.path.join(sd, "check_results.py"), paper, "--json", jpath]
+        default_template = os.path.splitext(paper)[0] + ".template.md"
+        template = args.evidence_template
+        if not template and paper.lower().endswith(".md") and os.path.exists(default_template):
+            template = default_template
+        if template:
+            command.extend(["--template", os.path.abspath(template)])
+        label = "数值对账（按键）" if template else "数值对账（兼容筛查）"
+        rows.append(_run(label, command))
     else:
-        print(f"  [SKIP] 数值对账：缺论文({os.path.exists(paper)})或 results.json({os.path.exists(jpath)})")
+        print(f"  [SKIP] 数值对账：缺论文({os.path.isfile(paper)})或 results.json({os.path.isfile(jpath)})")
         rows.append(("数值对账", None))
 
-    # 3. 量纲/量级：规则需用户在 --json 后补；此处提示
-    if os.path.exists(jpath):
-        # 无规则时 sanity_check 空跑没有意义，给提示而非盲跑
-        print("  [INFO] 量纲/量级 sanity_check：需按题目手动配规则，例：")
-        print("         python sanity_check.py out/results.json --nonneg q1_optimal --bounds 'weight_*:0,1,sum=1'")
-        if args.strict:
-            rows.append(("量纲/量级", False))
-        else:
-            rows.append(("量纲/量级", None))
+    # 3. 按题执行数值范围、加和与退化规则；不把未核验的量纲标绿。
+    default_rules = os.path.join(root, "out", "sanity_rules.json")
+    rules = os.path.abspath(args.rules) if args.rules else default_rules
+    if not os.path.isfile(jpath):
+        print("  [SKIP] 数值规则：缺 results.json")
+        rows.append(("数值规则", None))
+    elif args.rules or os.path.exists(rules):
+        rows.append(_run("数值规则 sanity_check", [sys.executable, os.path.join(sd, "sanity_check.py"),
+                                                 jpath, "--rules", rules]))
     else:
-        print("  [SKIP] 量纲/量级：缺 results.json")
-        rows.append(("量纲/量级", None))
+        print(f"  [{'FAIL' if args.strict else 'SKIP'}] 数值规则：请按题配置 {default_rules} 或指定 --rules")
+        rows.append(("数值规则", False if args.strict else None))
 
     # 4. 文献核验
     if os.path.exists(paper):
@@ -165,7 +176,7 @@ def main():
     if skips:
         print("[prize_gate] 有跳过项——补全输入（题干/规则/文件）后再确认。")
         return 1
-    print("[prize_gate] ✓ 七道收口全绿，可以提交。")
+    print("[prize_gate] ✓ 已配置的自动检查全部通过；论文论证、图注和当年规则仍须人工确认。")
     return 0
 
 

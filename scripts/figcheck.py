@@ -1,112 +1,120 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""图表规范检查：DPI、命名、引用。
+"""检查图文件命名、位图 DPI 和论文的本地图引用。
 
-用法:
-    python figcheck.py <report_dir> [--dpi 300] [--paper 论文.md|论文.tex]
-
-检查项:
-    1. 图片文件 DPI >= --dpi（需 Pillow；无 Pillow 时跳过 DPI 检查并提示）。
-    2. 图片命名是否含图序(fig1 / figure_2)或语义名，禁止 IMG_/截图/微信等。
-    3. 论文中每个 \\includegraphics{/![...](...)} 引用都有对应文件。
-    4. 注：标题/单位/图注的"自足性"需人工核对，本脚本不检查（见 `bao-paper-writing.md` 图表三件套）。
-
-输出问题清单，供交稿前清理。
+用法: python figcheck.py <report_dir> [--dpi 300] [--paper 论文.md|论文.tex]
+支持 Markdown 内联图（含 <带空格的路径>）及 LaTeX \\includegraphics。
+相对路径从论文所在目录解析。LaTeX 自定义宏、graphicspath 和 Word 图不在扫描范围内。
+图注、单位和图中数据的含义仍须人工核对；有模板的正文与图注数字另用 check_results 核对。
 """
 import argparse
-import os
+from pathlib import Path
 import re
 import sys
+from urllib.parse import unquote
 
-IMG_EXT = (".png", ".jpg", ".jpeg", ".svg", ".pdf", ".tif", ".tiff")
+IMG_EXT = (".png", ".jpg", ".jpeg", ".svg", ".pdf", ".tif", ".tiff", ".eps")
+RASTER_EXT = (".png", ".jpg", ".jpeg", ".tif", ".tiff")
+MD_IMAGE = re.compile(r"!\[[^\]\n]*\]\([ \t]*(?:<([^>\n]+)>|([^\s)]+))(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'))?[ \t]*\)")
+TEX_IMAGE = re.compile(r"\\includegraphics\*?(?:\s*\[[^\]]*\])?\s*\{([^}]+)\}")
 
 
-def list_images(d):
-    res = []
-    for root, _, files in os.walk(d):
-        for fn in files:
-            if fn.lower().endswith(IMG_EXT):
-                res.append(os.path.join(root, fn))
-    return res
+def list_images(directory):
+    return {p.resolve() for p in directory.rglob("*") if p.suffix.lower() in IMG_EXT and p.is_file()}
 
 
 def dpi_of(path):
     try:
         from PIL import Image
         with Image.open(path) as im:
-            dp = im.info.get("dpi")
-            if dp:
-                return round(max(dp))
-    except ImportError:
+            dpi = im.info.get("dpi")
+            # PNG 的 dpi 元数据有取整误差；检查横纵两轴的较小值。
+            return round(min(dpi)) if dpi else None
+    except (ImportError, OSError, ValueError, TypeError):
         return None
-    except Exception:  # noqa
+
+
+def image_refs(paper):
+    text = paper.read_text(encoding="utf-8-sig")
+    if paper.suffix.lower() == ".tex":
+        # 忽略 TeX 注释中列出的示例图，保留转义的百分号。
+        text = re.sub(r"(?<!\\)%[^\n]*", "", text)
+        for match in TEX_IMAGE.finditer(text):
+            yield match[1].strip(), True
+    else:
+        for match in MD_IMAGE.finditer(text):
+            yield unquote(match[1] or match[2]), False
+
+
+def resolve_reference(paper, reference, tex):
+    # 不联网；远端 URL、data URI 等不能证明提交包里有这张图。
+    if re.match(r"^(?:[A-Za-z][A-Za-z0-9+.-]*://|data:|//)", reference, re.I):
         return None
-    return None
+    path = Path(reference)
+    if not path.is_absolute():
+        path = paper.parent / path
+    candidates = [path]
+    if tex and not path.suffix and path.name:
+        candidates.extend(path.with_suffix(ext) for ext in IMG_EXT)
+    return next((p.resolve() for p in candidates if p.suffix.lower() in IMG_EXT and p.is_file()), None)
 
 
 def main():
-    for _s in (sys.stdout, sys.stderr):
+    for stream in (sys.stdout, sys.stderr):
         try:
-            _s.reconfigure(errors="replace")
-        except Exception:
+            stream.reconfigure(errors="replace")
+        except AttributeError:
             pass
     ap = argparse.ArgumentParser(description="图表规范检查")
-    ap.add_argument("report_dir", help="论文/report 目录")
+    ap.add_argument("report_dir", type=Path, help="论文/report 目录")
     ap.add_argument("--dpi", type=int, default=300)
-    ap.add_argument("--paper", default=None, help="可选：论文文件，用于核对图引用")
+    ap.add_argument("--paper", type=Path, help="Markdown 或 LaTeX 成稿，用于核对实际图路径")
     args = ap.parse_args()
-
-    if not os.path.isdir(args.report_dir):
+    if args.dpi < 1:
+        ap.error("--dpi 须为正整数")
+    if not args.report_dir.is_dir():
         print(f"[err] 目录不存在: {args.report_dir}", file=sys.stderr)
+        return 1
+    if args.paper and args.paper.suffix.lower() not in (".md", ".tex"):
+        print("[err] --paper 图引用核对只支持 .md / .tex。", file=sys.stderr)
         return 1
 
     imgs = list_images(args.report_dir)
-    if not imgs:
-        print(f"[figcheck] 未发现图片文件。", file=sys.stderr)
+    issues = 0
+    if args.paper:
+        try:
+            for ref, tex in sorted(set(image_refs(args.paper))):
+                target = resolve_reference(args.paper, ref, tex)
+                if target is None:
+                    issues += 1
+                    print(f"  ! 论文引用无对应本地图文件（相对于论文目录）: {ref}")
+                else:
+                    imgs.add(target)
+        except (OSError, ValueError) as e:
+            print(f"[err] 无法读取图引用: {e}", file=sys.stderr)
+            return 1
+    if not imgs and not issues:
+        print("[figcheck] 未发现图片或受支持的图引用；未执行 DPI 检查。")
         return 0
 
-    have_pil = True
-    try:
-        import PIL  # noqa
-    except ImportError:
-        have_pil = False
-
-    print(f"发现图片 {len(imgs)} 张，DPI 阈值 {args.dpi}\n")
-    issues = 0
+    print(f"发现图片 {len(imgs)} 张，DPI 阈值 {args.dpi}")
     for p in sorted(imgs):
-        name = os.path.basename(p)
         flags = []
-        if have_pil:
-            d = dpi_of(p)
-            if d is not None and d < args.dpi:
-                flags.append(f"DPI={d}<{args.dpi}")
-        if re.search(r"(IMG_|微信|截图|screenshot|capture|未命名|image)", name, re.I):
+        raster = p.suffix.lower() in RASTER_EXT
+        dpi = dpi_of(p) if raster else None
+        if dpi is not None and dpi < args.dpi:
+            flags.append(f"DPI={dpi}<{args.dpi}")
+        if re.search(r"(IMG_|微信|截图|screenshot|capture|未命名|image)", p.name, re.I):
             flags.append("命名不规范(含 IMG_/截图/微信 等)")
         if flags:
             issues += 1
-            print(f"  ! {name}: {'; '.join(flags)}")
-        elif not have_pil:
-            print(f"  ~ {name}: DPI未检(无Pillow)")
+            print(f"  ! {p.name}: {'; '.join(flags)}")
+        elif raster and dpi is None:
+            print(f"  ~ {p.name}: DPI 未核验（缺 Pillow、元数据缺失或图不可读）")
         else:
-            print(f"  ok {name}")
+            print(f"  ok {p.name}")
 
-    # 论文引用核对
-    if args.paper and os.path.exists(args.paper):
-        with open(args.paper, encoding="utf-8-sig", errors="ignore") as f:
-            txt = f.read()
-        refs = set()
-        for m in re.finditer(r"!\[[^\]]*\]\(([^)]+)\)", txt):
-            refs.add(os.path.basename(m.group(1)))
-        for m in re.finditer(r"\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}", txt):
-            refs.add(os.path.basename(m.group(1)))
-        for r in sorted(refs):
-            if not any(r == os.path.basename(p) for p in imgs):
-                issues += 1
-                print(f"  ! 论文引用了图片但文件缺失: {r}")
-
-    print(f"\n[figcheck] 完成，发现 {issues} 处需清理项。" if issues else "\n[figcheck] ✓ 全部通过。")
-    if not have_pil:
-        print("提示: 安装 Pillow 可做 DPI 硬检查: pip install Pillow")
+    print(f"[figcheck] 发现 {issues} 处问题。" if issues else "[figcheck] 已执行的检查无错误。")
     return 1 if issues else 0
 
 

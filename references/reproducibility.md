@@ -8,6 +8,26 @@
 2. 论文和报告里的数字**全部来自这个 json**（可再写个小脚本把 json 渲染进 LaTeX 表格），禁止对着终端输出手抄。
 3. 改代码后重跑 exporter，diff 一下 json 与上一版，逐项说明"变了什么、为什么变"，再同步文档。
 
+### Markdown 成稿按指标键绑定（可选，兼容原 results 格式）
+
+数值相同不等于同一指标。对要在摘要、正文、表格和图注反复使用的量，按「小问 / 场景 / 指标」保存到固定键。例如：
+
+```json
+{"q1": {"holdout_mae": {"value": 3.865, "unit": "kg/日"}, "coverage_pct": {"value": 55, "unit": "%"}}}
+```
+
+在 `report/main.template.md` 写出 `测试 MAE 为 {{result:q1.holdout_mae:2}}`。命令按键取值，附单位，仅按指定小数位舍入；`unit` 必填，无量纲填空字符串。百分比要由 exporter 按百分数口径落盘（如 55 和 `%`），渲染不会把 0.55 猜成 55%。正文改在模板，不手改生成的 Markdown。下面命令从 Skill 仓库运行（替换项目路径）：
+
+```powershell
+$project = './demo-pricing'
+python -X utf8 scripts/check_results.py "$project/report/main.md" --json "$project/out/results.json" --template "$project/report/main.template.md" --render
+python -X utf8 scripts/check_results.py "$project/report/main.md" --json "$project/out/results.json" --template "$project/report/main.template.md"
+```
+
+成稿比对能拦住旧值、错单位或手改过的图注；不能识别模板作者给哪个主张绑定错了键，也不验证未绑定文字或图中数据。人工检查键名语义、来源和必要的题面常数。图的实际引用路径用 `figcheck.py` 检查，面板证据仍按 `figure-polish.md` 的 Figure Contract 复核。非 Markdown 保留原有启发式筛查 + 人工逐项对账。
+
+在空目录运行 `python -X utf8 examples/produce_pricing/run.py --out ./demo-pricing`，示范由同一进程生成数据、数值规则、图、报告及产物内容哈希。复跑到另一空目录并比对清单；真实项目还要保存运行命令、解释器/依赖锁、原始附件指纹和切分口径。
+
 ## 二、canonical 验证脚本（交稿收口动作，不是可选项）
 
 - 固定 `RANDOM_STATE=0`（或等价 seed），用同一协议把论文**全部**数字重算一遍。
